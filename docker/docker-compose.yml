@@ -1,0 +1,96 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: codehire-postgres
+    environment:
+      POSTGRES_DB: codehire
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: codehire-redis
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  judge0:
+    image: judge0/judge0:1.13.1
+    container_name: codehire-judge0
+    ports:
+      - '2358:2358'
+    environment:
+      JUDGE0_AUTH_TOKEN: 'your-judge0-auth-token'
+      REDIS_URL: redis://redis:6379
+      POSTGRES_DB: judge0
+      POSTGRES_USER: judge0
+      POSTGRES_PASSWORD: judge0
+    volumes:
+      - judge0_data:/data
+    depends_on:
+      - redis
+      - postgres
+
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dev
+    container_name: codehire-app
+    ports:
+      - '3000:3000'
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/codehire?schema=public
+      REDIS_URL: redis://redis:6379
+      JUDGE0_API_URL: http://judge0:2358
+      JWT_SECRET: your-jwt-secret-change-in-production
+      NEXTAUTH_SECRET: your-nextauth-secret
+      NEXTAUTH_URL: http://localhost:3000
+    volumes:
+      - ..:/app
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      judge0:
+        condition: service_started
+
+  websocket:
+    image: node:20-alpine
+    container_name: codehire-ws
+    working_dir: /app
+    command: sh -c "npm install && node src/ws-server.js"
+    ports:
+      - '3001:3001'
+    environment:
+      REDIS_URL: redis://redis:6379
+      WS_PORT: 3001
+    depends_on:
+      - redis
+    volumes:
+      - ../src:/app/src
+      - ../package.json:/app/package.json
+
+volumes:
+  postgres_data:
+  redis_data:
+  judge0_data:
